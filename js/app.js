@@ -8,7 +8,7 @@ const form = document.querySelector('#search-form');
 const searchInput = document.querySelector('#search');
 const validation = document.querySelector('#validation');
 const statusMessage = document.querySelector('#status');
-const history = document.querySelector('#history');
+const historySection = document.querySelector('#history');
 const recentTerms = document.querySelector('#recent-terms');
 const productGrid = document.querySelector('#products');
 const pagination = document.querySelector('#pagination');
@@ -20,11 +20,25 @@ const dollarFormat = new Intl.NumberFormat('en-US', { style: 'currency', currenc
 let activeTerm = '';
 let currentPage = 1;
 let totalPages = 0;
-let loading = false;
+let pendingRequest = null;
 
-async function fetchProducts(term, skip) {
+function getProductImage(images) {
+    const firstImage = Array.isArray(images) ? images[0] : '';
+    if (typeof firstImage !== 'string' || !firstImage) {
+        return PLACEHOLDER;
+    }
+
+    try {
+        const url = new URL(firstImage);
+        return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : PLACEHOLDER;
+    } catch {
+        return PLACEHOLDER;
+    }
+}
+
+async function fetchProducts(term, skip, signal) {
     const params = new URLSearchParams({ q: term, limit: LIMIT, skip });
-    const response = await fetch(`${API_URL}?${params}`);
+    const response = await fetch(`${API_URL}?${params}`, { signal });
 
     if (!response.ok) {
         throw new Error(`DummyJSON respondió con HTTP ${response.status}`);
@@ -39,7 +53,7 @@ async function fetchProducts(term, skip) {
             category,
             price,
             stock,
-            image: Array.isArray(images) ? images[0] || PLACEHOLDER : PLACEHOLDER,
+            image: getProductImage(images),
         })),
     };
 }
@@ -67,7 +81,7 @@ function renderHistory() {
     });
 
     recentTerms.replaceChildren(items);
-    history.hidden = terms.length === 0;
+    historySection.hidden = terms.length === 0;
 }
 
 function rememberTerm(term) {
@@ -93,6 +107,11 @@ function createCard(product) {
     const image = document.createElement('img');
     image.className = 'product-image';
     image.alt = `Imagen de ${product.title}`;
+    if (product.image !== PLACEHOLDER) {
+        image.addEventListener('error', () => {
+            image.src = PLACEHOLDER;
+        }, { once: true });
+    }
     image.src = product.image;
 
     card.append(
@@ -106,11 +125,18 @@ function createCard(product) {
     return card;
 }
 
-function updatePagination() {
+function updateControls() {
+    const loading = pendingRequest !== null;
+    productGrid.setAttribute('aria-busy', String(loading));
     pagination.hidden = totalPages === 0;
     previousButton.disabled = loading || currentPage <= 1;
     nextButton.disabled = loading || currentPage >= totalPages;
     pageNumber.textContent = totalPages ? `Página ${currentPage} de ${totalPages}` : '';
+}
+
+function showStatus(message, state = '') {
+    statusMessage.textContent = message;
+    statusMessage.dataset.state = state;
 }
 
 function renderPage(term, page, { products, total }) {
@@ -120,28 +146,39 @@ function renderPage(term, page, { products, total }) {
     products.forEach((product) => cards.append(createCard(product)));
     productGrid.replaceChildren(cards);
 
-    statusMessage.textContent = total === 0
+    showStatus(total === 0
         ? `No se encontraron productos para «${term}» (0 resultados).`
-        : `${total} ${total === 1 ? 'resultado' : 'resultados'} para «${term}».`;
+        : `${total} ${total === 1 ? 'resultado' : 'resultados'} para «${term}».`);
 }
 
 async function loadPage(term, page) {
     const skip = (page - 1) * LIMIT;
+    if (pendingRequest?.term === term && pendingRequest.skip === skip) {
+        return;
+    }
+    pendingRequest?.controller.abort();
+
     const entry = cache.find((item) => item.term === term);
     const savedPage = entry?.results.find((item) => item.skip === skip);
 
     if (savedPage) {
+        pendingRequest = null;
         renderPage(term, page, { products: savedPage.products, total: entry.total });
-        updatePagination();
+        updateControls();
         return;
     }
 
-    loading = true;
-    statusMessage.textContent = 'Buscando productos…';
-    updatePagination();
+    const request = { term, skip, controller: new AbortController() };
+    pendingRequest = request;
+    showStatus('Buscando productos…');
+    updateControls();
 
     try {
-        const result = await fetchProducts(term, skip);
+        const result = await fetchProducts(term, skip, request.controller.signal);
+        if (pendingRequest !== request) {
+            return;
+        }
+
         if (entry) {
             entry.total = result.total;
             entry.results.push({ skip, products: result.products });
@@ -150,19 +187,24 @@ async function loadPage(term, page) {
         }
         renderPage(term, page, result);
     } catch {
-        statusMessage.textContent = 'No se pudo conectar con DummyJSON. Intenta de nuevo.';
+        if (pendingRequest === request) {
+            showStatus('No se pudo conectar con DummyJSON. Intenta de nuevo.', 'error');
+        }
     } finally {
-        loading = false;
-        updatePagination();
+        if (pendingRequest === request) {
+            pendingRequest = null;
+            updateControls();
+        }
     }
 }
 
-function searchProducts(term) {
-    if (loading) {
-        return;
-    }
-
+function clearValidation() {
     validation.textContent = '';
+    searchInput.removeAttribute('aria-invalid');
+}
+
+function searchProducts(term) {
+    clearValidation();
     rememberTerm(term);
     activeTerm = term;
     currentPage = 1;
@@ -172,7 +214,7 @@ function searchProducts(term) {
 }
 
 function changePage(page) {
-    if (!loading && page >= 1 && page <= totalPages) {
+    if (!pendingRequest && page >= 1 && page <= totalPages) {
         loadPage(activeTerm, page);
     }
 }
@@ -181,10 +223,9 @@ form.addEventListener('submit', (event) => {
     event.preventDefault();
     const search = searchInput.value;
     const term = search.trim().toLowerCase();
-    validation.textContent = '';
-
     if (!term) {
         validation.textContent = 'Escribe un término para buscar productos.';
+        searchInput.setAttribute('aria-invalid', 'true');
         searchInput.focus();
         return;
     }
@@ -192,5 +233,6 @@ form.addEventListener('submit', (event) => {
     searchProducts(term);
 });
 
+searchInput.addEventListener('input', clearValidation);
 previousButton.addEventListener('click', () => changePage(currentPage - 1));
 nextButton.addEventListener('click', () => changePage(currentPage + 1));

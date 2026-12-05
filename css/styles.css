@@ -143,8 +143,7 @@ button:focus-visible {
     margin-top: 0.55rem;
 }
 
-.validation,
-.status[data-state="error"] {
+.validation {
     color: var(--error);
 }
 
