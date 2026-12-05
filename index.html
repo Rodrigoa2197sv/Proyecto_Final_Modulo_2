@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Buscador de productos</title>
+    <link rel="stylesheet" href="./css/styles.css">
+    <script src="./js/app.js" defer></script>
+</head>
+<body>
+    <main class="container">
+        <section class="search-panel" aria-labelledby="page-title">
+            <h1 id="page-title">Buscador de productos</h1>
+            <form id="search-form" role="search">
+                <label for="search">Buscar producto</label>
+                <div class="search-controls">
+                    <input id="search" name="q" type="search" placeholder="Ej. phone o laptop"
+                        autocomplete="off" aria-describedby="validation" required>
+                    <button class="button button-primary" type="submit">Buscar</button>
+                </div>
+                <p class="validation" id="validation" role="alert"></p>
+            </form>
+            <section class="history" id="history" aria-labelledby="history-title" hidden>
+                <h2 id="history-title">Búsquedas recientes</h2>
+                <ul class="recent-terms" id="recent-terms"></ul>
+            </section>
+        </section>
+
+        <section class="results" aria-label="Resultados de búsqueda">
+            <p class="status" id="status" role="status"></p>
+            <div class="product-grid" id="products"></div>
+            <nav class="pagination" id="pagination" aria-label="Paginación de resultados" hidden>
+                <button class="button button-secondary" id="previous" type="button">Anterior</button>
+                <span id="page-number" aria-live="polite"></span>
+                <button class="button button-secondary" id="next" type="button">Siguiente</button>
+            </nav>
+        </section>
+    </main>
+</body>
+</html>
