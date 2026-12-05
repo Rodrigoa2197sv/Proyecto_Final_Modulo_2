@@ -1,11 +1,15 @@
 const API_URL = 'https://dummyjson.com/products/search';
 const LIMIT = 10;
 const PLACEHOLDER = './assets/img/placeholder.svg';
+const terms = [];
+const cache = [];
 
 const form = document.querySelector('#search-form');
 const searchInput = document.querySelector('#search');
 const validation = document.querySelector('#validation');
 const statusMessage = document.querySelector('#status');
+const history = document.querySelector('#history');
+const recentTerms = document.querySelector('#recent-terms');
 const productGrid = document.querySelector('#products');
 const pagination = document.querySelector('#pagination');
 const previousButton = document.querySelector('#previous');
@@ -45,6 +49,41 @@ function createText(tag, className, text) {
     element.className = className;
     element.textContent = text;
     return element;
+}
+
+function renderHistory() {
+    const items = document.createDocumentFragment();
+
+    terms.forEach((term) => {
+        const item = document.createElement('li');
+        const button = createText('button', 'term-button', term);
+        button.type = 'button';
+        button.addEventListener('click', () => {
+            searchInput.value = term;
+            searchProducts(term);
+        });
+        item.append(button);
+        items.append(item);
+    });
+
+    recentTerms.replaceChildren(items);
+    history.hidden = terms.length === 0;
+}
+
+function rememberTerm(term) {
+    if (terms.includes(term)) {
+        return;
+    }
+
+    terms.unshift(term);
+    if (terms.length > 5) {
+        const oldestTerm = terms.pop();
+        const index = cache.findIndex((entry) => entry.term === oldestTerm);
+        if (index !== -1) {
+            cache.splice(index, 1);
+        }
+    }
+    renderHistory();
 }
 
 function createCard(product) {
@@ -87,12 +126,28 @@ function renderPage(term, page, { products, total }) {
 }
 
 async function loadPage(term, page) {
+    const skip = (page - 1) * LIMIT;
+    const entry = cache.find((item) => item.term === term);
+    const savedPage = entry?.results.find((item) => item.skip === skip);
+
+    if (savedPage) {
+        renderPage(term, page, { products: savedPage.products, total: entry.total });
+        updatePagination();
+        return;
+    }
+
     loading = true;
     statusMessage.textContent = 'Buscando productos…';
     updatePagination();
 
     try {
-        const result = await fetchProducts(term, (page - 1) * LIMIT);
+        const result = await fetchProducts(term, skip);
+        if (entry) {
+            entry.total = result.total;
+            entry.results.push({ skip, products: result.products });
+        } else {
+            cache.push({ term, total: result.total, results: [{ skip, products: result.products }] });
+        }
         renderPage(term, page, result);
     } catch {
         statusMessage.textContent = 'No se pudo conectar con DummyJSON. Intenta de nuevo.';
@@ -107,6 +162,8 @@ function searchProducts(term) {
         return;
     }
 
+    validation.textContent = '';
+    rememberTerm(term);
     activeTerm = term;
     currentPage = 1;
     totalPages = 0;
